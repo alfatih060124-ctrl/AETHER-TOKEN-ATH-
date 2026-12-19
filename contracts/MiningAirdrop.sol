@@ -1161,6 +1161,36 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         emit ExcessTokenWithdrawn(to, amount);
     }
 
+    // Permissionless bounded reconciliation; no reward payment or new allocation.
+    function reconcileExpiredDays(address account, uint256 fromDay, uint256 count)
+        external whenNotPaused returns (uint256 released)
+    {
+        require(count > 0 && count <= MAX_KEEPER_BATCH, "Invalid batch");
+        UserInfo storage user = users[account];
+        require(user.hasPower && fromDay >= user.miningStartDayId, "Invalid start");
+        uint256 end = fromDay + count;
+        require(end <= user.miningStartDayId + MAX_DAYS && end <= _utcDayId(block.timestamp), "Invalid end");
+        for (uint256 dayId = fromDay; dayId < end; dayId++) {
+            DailyRewardRecord storage record = dailyRewards[account][dayId];
+            if (record.status == REWARD_CLAIMED || record.status == REWARD_EXPIRED) continue;
+            if (record.status == REWARD_NONE) _snapshotReward(account, dayId);
+            record.status = REWARD_EXPIRED;
+            futureRewardReserve -= MAX_DAILY_REWARD;
+            released += MAX_DAILY_REWARD;
+            emit RewardExpired(account, dayId, record.reward);
+        }
+    }
+
+    function availableMiningCapacity() external view returns (uint256) {
+        uint256 committed = totalMined + futureRewardReserve;
+        uint256 liabilities = outstandingVestingLiability() + futureRewardReserve;
+        uint256 balance = athToken.balanceOf(address(this));
+        if (committed >= MINING_POOL_ALLOCATION || balance <= liabilities) return 0;
+        uint256 quota = MINING_POOL_ALLOCATION - committed;
+        uint256 funded = balance - liabilities;
+        return quota < funded ? quota : funded;
+    }
+
     function _snapshotReward(address account, uint256 dayId)
         internal
         returns (DailyRewardRecord storage record)
