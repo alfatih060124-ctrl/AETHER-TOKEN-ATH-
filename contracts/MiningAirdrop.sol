@@ -145,6 +145,16 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
 
     uint256 public constant MAX_DAILY_REWARD = 90 ether;
     uint256 public futureRewardReserve;
+    bool public salesPaused = true;
+    event SalesPauseUpdated(bool paused);
+    modifier whenSalesOpen() {
+        require(!salesPaused, "Sales paused");
+        _;
+    }
+    function setSalesPaused(bool value) external onlyOwner {
+        salesPaused = value;
+        emit SalesPauseUpdated(value);
+    }
     uint256 public totalMined;
     uint256 public totalPowerSold;
     uint256 public totalBoosterSold;
@@ -266,7 +276,7 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         treasury = _treasury;
     }
 
-    function buyPower(address referrer) external payable whenNotPaused nonReentrant {
+    function buyPower(address referrer) external payable whenNotPaused whenSalesOpen nonReentrant {
         UserInfo storage user = users[msg.sender];
         require(!user.hasPower, "Already has Power");
         require(msg.value == POWER_PRICE, "Must send exactly 0.001 BNB");
@@ -299,18 +309,18 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         emit PowerPurchased(msg.sender, referrer, block.timestamp);
     }
 
-    function buyBooster() external payable whenNotPaused nonReentrant {
+    function buyBooster() external payable whenNotPaused whenSalesOpen nonReentrant {
         _buyPowerBooster();
     }
 
-    function buyPowerBooster() external payable whenNotPaused nonReentrant {
+    function buyPowerBooster() external payable whenNotPaused whenSalesOpen nonReentrant {
         _buyPowerBooster();
     }
 
     function _buyPowerBooster() internal {
         UserInfo storage user = users[msg.sender];
         require(user.hasPower, "Must have Power first");
-        require(_miningWindowNotEnded(user), "Mining period ended");
+        require(_isEligibleRewardDay(user, _effectiveRewardDay(block.timestamp)), "No remaining reward day");
         require(msg.value == powerBoosterPrice, "Wrong Power Booster price");
 
         uint256 count = boosterPeriods[msg.sender].length;
@@ -338,9 +348,10 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         emit PowerBoosterPurchased(msg.sender, msg.value, block.timestamp, endTime);
     }
 
-    function buyDoublePowerBooster() external payable whenNotPaused nonReentrant {
+    function buyDoublePowerBooster() external payable whenNotPaused whenSalesOpen nonReentrant {
         UserInfo storage user = users[msg.sender];
         require(user.hasPower, "Must have Power first");
+        require(_isEligibleRewardDay(user, _effectiveRewardDay(block.timestamp)), "No remaining reward day");
         require(user.referralCount >= DOUBLE_POWER_MIN_REFERRALS, "Need at least 5 referrals");
         require(msg.value == doublePowerBoosterPrice, "Wrong Double Power Booster price");
 
