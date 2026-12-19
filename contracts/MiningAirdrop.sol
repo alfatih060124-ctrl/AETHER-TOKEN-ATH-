@@ -143,6 +143,8 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
     mapping(address => ReferralRecord[]) private referralRecords;
     mapping(address => BoosterPeriod[]) private boosterPeriods;
 
+    uint256 public constant MAX_DAILY_REWARD = 90 ether;
+    uint256 public futureRewardReserve;
     uint256 public totalMined;
     uint256 public totalPowerSold;
     uint256 public totalBoosterSold;
@@ -270,6 +272,10 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         require(msg.value == POWER_PRICE, "Must send exactly 0.001 BNB");
         require(referrer != msg.sender, "Cannot refer yourself");
 
+        uint256 reservation = MAX_DAILY_REWARD * MAX_DAYS;
+        require(totalMined + futureRewardReserve + reservation <= MINING_POOL_ALLOCATION, "Future allocation exhausted");
+        require(athToken.balanceOf(address(this)) >= outstandingVestingLiability() + futureRewardReserve + reservation, "Future reserve not funded");
+        futureRewardReserve += reservation;
         uint256 startDayId = _effectiveRewardDay(block.timestamp);
         user.hasPower = true;
         user.startTime = block.timestamp;
@@ -404,6 +410,7 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         require(record.status != REWARD_EXPIRED, "Reward already expired");
 
         record.status = REWARD_EXPIRED;
+        futureRewardReserve -= MAX_DAILY_REWARD;
         emit RewardExpired(account, dayId, record.reward);
     }
 
@@ -462,6 +469,7 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
             }
 
             record.status = REWARD_EXPIRED;
+            futureRewardReserve -= MAX_DAILY_REWARD;
             emit RewardExpired(account, dayId, record.reward);
             processed += 1;
         }
@@ -485,6 +493,8 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
         uint256 fundedCapacity = athToken.balanceOf(address(this)) + globalClaimed + globalBurned;
         require(totalMined + reward <= fundedCapacity, "Mining reserve not funded");
 
+        require(reward <= MAX_DAILY_REWARD, "Reward exceeds reservation");
+        futureRewardReserve -= MAX_DAILY_REWARD;
         record.status = REWARD_CLAIMED;
         uint256 miningDayNumber = dayId - user.miningStartDayId + 1;
         user.lastClaimDay = miningDayNumber;
@@ -1133,7 +1143,7 @@ contract MiningAirdrop is Ownable, Pausable, ReentrancyGuard {
     function withdrawExcessATH(address to, uint256 amount) external onlyOwner whenPaused {
         require(to != address(0), "Invalid recipient");
         uint256 balance = athToken.balanceOf(address(this));
-        uint256 liability = outstandingVestingLiability();
+        uint256 liability = outstandingVestingLiability() + futureRewardReserve;
         require(balance >= liability, "Reserve underfunded");
         require(amount <= balance - liability, "Amount exceeds excess reserve");
         IERC20(address(athToken)).safeTransfer(to, amount);
